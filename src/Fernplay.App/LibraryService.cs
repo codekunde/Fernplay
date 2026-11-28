@@ -37,7 +37,7 @@ public sealed class LibraryService
         _c = controller;
         Index = LibraryIndex.Load(FilePath);
         Index.Changed += (_, _) => { _save.Stop(); _save.Start(); };
-        _save.Tick += (_, _) => { _save.Stop(); SaveNow(); };
+        _save.Tick += (_, _) => { _save.Stop(); SaveInBackground(); };
         _listen.Tick += (_, _) => Listen();
         _listen.Start();
         _c.TagsSaved += (_, path) => _ = RefreshFileAsync(path);
@@ -55,9 +55,37 @@ public sealed class LibraryService
         Index.Refresh(file);
     }
 
+    private bool NeverUsed => Index.Folders.Count == 0 && !File.Exists(FilePath); // never used: no file
+
+    // Background writes, one after the other (a later save never lands before an earlier one).
+    private Task _writing = Task.CompletedTask;
+
+    /// <summary>
+    /// A moment after a change: the JSON is made here, on the UI thread (the index is not thread-safe), and the file
+    /// (about 1.5 MB for 4,000 tracks) is written in the background, so playing a song never stalls the window.
+    /// </summary>
+    private void SaveInBackground()
+    {
+        if (NeverUsed) return;
+        var json = Index.ToJson();
+        var ui = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        _writing = _writing.ContinueWith(_ =>
+        {
+            try { LibraryIndex.WriteFile(FilePath, json); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                ui.BeginInvoke(() => _c.ShowNotice($"Library not saved: {ex.Message}")); // logged as shown
+            }
+        }, TaskScheduler.Default);
+    }
+
+    /// <summary>Saves now and waits (on quitting): any background write finishes first, then this one is written.</summary>
     public void SaveNow()
     {
-        if (Index.Folders.Count == 0 && !File.Exists(FilePath)) return; // never used: no file
+        _save.Stop();
+        try { _writing.Wait(); }
+        catch (AggregateException) { } // an unexpected failure there: this save below writes the file anyway
+        if (NeverUsed) return;
         try { Index.Save(FilePath); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _c.ShowNotice($"Library not saved: {ex.Message}"); } // logged as shown
     }

@@ -65,26 +65,53 @@ public sealed class SevenSegment : FrameworkElement
     private static Brush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 }
 
-/// <summary>The scrolling song title in the display. Scrolls only when the text does not fit.</summary>
+/// <summary>
+/// The scrolling song title in the display. Scrolls only when the text does not fit; while it fits, the timer's steps
+/// draw nothing. The laid-out text is kept until the text, its size or the screen's DPI changes.
+/// </summary>
 public sealed class Marquee : FrameworkElement
 {
     public static readonly DependencyProperty TextProperty = DependencyProperty.Register(
-        nameof(Text), typeof(string), typeof(Marquee), new FrameworkPropertyMetadata("", FrameworkPropertyMetadataOptions.AffectsRender, (d, _) => ((Marquee)d)._offset = 0));
+        nameof(Text), typeof(string), typeof(Marquee), new FrameworkPropertyMetadata("", FrameworkPropertyMetadataOptions.AffectsRender, (d, _) => ((Marquee)d).Reset()));
 
     public string Text { get => (string)GetValue(TextProperty); set => SetValue(TextProperty, value); }
 
     /// <summary>Text size in skin pixels (7 in the display, 6 in the rolled-up strip).</summary>
-    public double TextSize { get; set; } = 7;
+    public double TextSize
+    {
+        get => _textSize;
+        set { _textSize = value; Reset(); InvalidateVisual(); }
+    }
+    private double _textSize = 7;
 
     private double _offset;
+    private FormattedText? _single, _loop; // the text, and the text with the separator for scrolling
     private static readonly Brush Green = Frozen(Color.FromRgb(0x4B, 0xE8, 0x68));
+    private static readonly Typeface Tahoma = new(new FontFamily("Tahoma"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
     private const string Separator = "   ***   ";
 
     protected override AutomationPeer OnCreateAutomationPeer() => new TextPeer(this, () => Text);
 
-    /// <summary>Called by the window's animation timer; moves the text one step.</summary>
+    private void Reset()
+    {
+        _offset = 0;
+        _single = _loop = null;
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        Reset();
+        base.OnDpiChanged(oldDpi, newDpi);
+    }
+
+    private FormattedText Single => _single ??= Format(Text);
+    private FormattedText Loop => _loop ??= Format(Text + Separator);
+    private bool Fits => Single.WidthIncludingTrailingWhitespace <= ActualWidth;
+
+    /// <summary>Called by the window's animation timer; moves the text one step when it scrolls.</summary>
     public void Step()
     {
+        if (ActualWidth <= 0 || Fits) return;
         _offset += 0.5;
         InvalidateVisual();
     }
@@ -92,13 +119,13 @@ public sealed class Marquee : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         dc.PushClip(new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)));
-        var ft = Format(Text);
+        var ft = Single;
         double y = (ActualHeight - ft.Height) / 2;
-        if (ft.WidthIncludingTrailingWhitespace <= ActualWidth)
+        if (Fits)
             dc.DrawText(ft, new Point(0, y));
         else
         {
-            var loop = Format(Text + Separator);
+            var loop = Loop;
             double w = loop.WidthIncludingTrailingWhitespace;
             double x = -(_offset % w);
             dc.DrawText(loop, new Point(x, y));
@@ -108,8 +135,7 @@ public sealed class Marquee : FrameworkElement
     }
 
     private FormattedText Format(string s) => new(s, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-        new Typeface(new FontFamily("Tahoma"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), TextSize, Green,
-        VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        Tahoma, TextSize, Green, VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
     private static Brush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 }

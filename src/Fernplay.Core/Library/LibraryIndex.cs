@@ -196,11 +196,20 @@ public sealed class LibraryIndex
     }
 
     /// <summary>Writes the index through a temporary file, so a crash mid-write never leaves a half file.</summary>
-    public void Save(string path)
+    public void Save(string path) => WriteFile(path, ToJson());
+
+    /// <summary>
+    /// The index as UTF-8 JSON, for <see cref="WriteFile"/>. Made on the thread that changes the index (it is not
+    /// thread-safe), so the file can then be written on another one.
+    /// </summary>
+    public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, Json);
+
+    /// <summary>Writes JSON from <see cref="ToJson"/> through a temporary file. Safe on any thread.</summary>
+    public static void WriteFile(string path, byte[] json)
     {
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!);
         string tmp = path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
+        File.WriteAllBytes(tmp, json);
         File.Move(tmp, path, overwrite: true);
     }
 }

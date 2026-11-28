@@ -143,9 +143,17 @@ public sealed class PlayerEngine : IDisposable
     /// </summary>
     public PcmRing VisualizerPcm { get; } = new();
 
-    /// <summary>Spectrum levels 0..1 of what is playing (after the EQ, before the volume); all zero when nothing plays.</summary>
-    public float[] GetSpectrum(int bands) =>
-        _spectrum is { } s && State == PlayState.Playing ? s.GetLevels(bands) : new float[bands];
+    /// <summary>
+    /// Spectrum levels 0..1 of what is playing (after the EQ, before the volume); all zero when nothing plays (then the
+    /// same zero array each time: callers only read it). Call on one thread (the window's).
+    /// </summary>
+    public float[] GetSpectrum(int bands)
+    {
+        if (_spectrum is { } s && State == PlayState.Playing) return s.GetLevels(bands);
+        if (_silence.Length != bands) _silence = new float[bands];
+        return _silence;
+    }
+    private float[] _silence = [];
 
     /// <summary>
     /// The latest stereo samples (oldest first) for the oscilloscope and the vectorscope, after the EQ and before the
@@ -294,6 +302,16 @@ public sealed class PlayerEngine : IDisposable
     }
 
     public void Seek(TimeSpan position) => _mixer?.Seek(position);
+
+    /// <summary>
+    /// Lets go of the track (a station's connection closes) but keeps the output open, so the next load starts without
+    /// opening the sound device again. Nothing is loaded afterwards.
+    /// </summary>
+    public void Disconnect()
+    {
+        _generation++; // a load still opening is dropped
+        Detach();
+    }
 
     /// <summary>Lets go of everything, the output too.</summary>
     public void Unload()

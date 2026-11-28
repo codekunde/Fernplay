@@ -49,7 +49,9 @@ public partial class MainWindow : SkinWindow
         ShowRepeat();
     }
     private readonly UserSettings _settings;
-    private readonly DispatcherTimer _anim = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+    // The display timer (title, display area, clock; ~30 a second). Below input priority, so a click, a volume drag or a
+    // window drag is never queued behind a frame; it only runs while the player is on screen (see UpdateAnimating).
+    private readonly DispatcherTimer _anim = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(33) };
     private int _frame;
     private bool _showRemaining;
     private bool _seekDragging;
@@ -103,7 +105,9 @@ public partial class MainWindow : SkinWindow
         _c.StatusChanged += (_, _) => ShowNowPlaying();
         _c.Playlist.Changed += (_, _) => UpdateState();
         _anim.Tick += (_, _) => Animate();
-        _anim.Start();
+        IsVisibleChanged += (_, _) => UpdateAnimating();
+        StateChanged += (_, _) => UpdateAnimating();
+        UpdateAnimating();
         Closed += (_, _) => { _anim.Stop(); _media?.Dispose(); _thumbBar?.Dispose(); };
         SourceInitialized += (_, _) => { StartMediaSession(); StartThumbBar(); ApplyClassicScale(); };
         ShowNowPlaying();
@@ -546,6 +550,23 @@ public partial class MainWindow : SkinWindow
     private int _seekWheel;
 
     // ================= Display =================
+
+    /// <summary>
+    /// Runs the display timer only while the player can be seen: hidden in the tray or minimised, nothing on it needs
+    /// to move (the media overlay, taskbar buttons and phone remote do not use the timer). Back on screen, the clock is
+    /// brought up to date at once.
+    /// </summary>
+    private void UpdateAnimating()
+    {
+        bool shown = IsVisible && WindowState != WindowState.Minimized;
+        if (shown == _anim.IsEnabled) return;
+        if (shown)
+        {
+            UpdateClock();
+            _anim.Start();
+        }
+        else _anim.Stop();
+    }
 
     private void Animate()
     {

@@ -126,6 +126,15 @@ public sealed class LibraryTests : IDisposable
         Assert.Single(back.History);
         Assert.Equal([music], back.Folders);
 
+        // The background save: JSON made first, written later (another thread); the same file as Save.
+        var json = index.ToJson();
+        index.RecordPlay(a, new DateTime(2026, 11, 28, 9, 0, 0, DateTimeKind.Utc)); // a change after the JSON was made
+        var other = Path.Combine(_dir.FullName, "library2.json");
+        Task.Run(() => LibraryIndex.WriteFile(other, json)).Wait();
+        Assert.Equal(System.IO.File.ReadAllBytes(file), System.IO.File.ReadAllBytes(other));
+        Assert.Equal(1, LibraryIndex.Load(other).Find(a)!.PlayCount); // the snapshot, not the later play
+        Assert.False(System.IO.File.Exists(other + ".tmp"));
+
         System.IO.File.WriteAllText(file, "{ not json");
         var empty = LibraryIndex.Load(file);
         Assert.Equal(0, empty.Count);

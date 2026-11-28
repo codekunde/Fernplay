@@ -70,6 +70,17 @@ public sealed class SpectrumSmoother
     public ReadOnlySpan<float> Levels => _levels;
     public ReadOnlySpan<float> Peaks => _peaks;
 
+    /// <summary>Every bar and peak has fallen to zero (silence pushed long enough): nothing left to draw.</summary>
+    public bool IsSilent
+    {
+        get
+        {
+            for (int i = 0; i < _levels.Length; i++)
+                if (_levels[i] > 0 || _peaks[i] > 0) return false;
+            return true;
+        }
+    }
+
     /// <summary>Height lost per frame (0..1 of the area).</summary>
     public static float BarStep(Falloff f) => f switch { Falloff.Slow => 0.04f, Falloff.Fast => 0.16f, _ => 0.08f };
     public static float PeakStep(Falloff f) => f switch { Falloff.Slow => 0.007f, Falloff.Fast => 0.03f, _ => 0.015f };

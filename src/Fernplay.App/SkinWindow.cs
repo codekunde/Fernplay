@@ -232,15 +232,60 @@ public class SkinWindow : Window
             var others = Panels.Where(w => w.IsVisible && _dragGroup.All(g => g.Window != w)).Select(w => w.Box);
             var wa = SystemParameters.WorkArea;
             var (sx, sy) = SnapEnabled ? PanelLayout.SnapOffset(moving, others, new Box(wa.Left, wa.Top, wa.Width, wa.Height)) : (0, 0);
-            foreach (var (w, l, t) in _dragGroup)
-            {
-                w.Left = l + dx + sx;
-                w.Top = t + dy + sy;
-            }
+            MoveTogether(_dragGroup.Select(g => (g.Window, g.Left + dx + sx, g.Top + dy + sy)).ToList());
         };
         handle.MouseLeftButtonUp += (_, _) => EndDrag(handle);
         handle.LostMouseCapture += (_, _) => _dragGroup = null;
     }
+
+    /// <summary>
+    /// Moves panels to new places (Left/Top units) in one go: Windows places them all at once (DeferWindowPos), with
+    /// left and top together. Setting Left then Top moved each window twice per mouse move, through a half-way place,
+    /// which made a drag with docked panels feel slow and shaky. WPF reads the new places back into Left and Top.
+    /// </summary>
+    private static void MoveTogether(List<(SkinWindow Window, double Left, double Top)> moves)
+    {
+        var native = new List<(IntPtr Hwnd, int X, int Y)>(moves.Count);
+        foreach (var (w, left, top) in moves)
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(w).Handle;
+            if (hwnd == IntPtr.Zero || PresentationSource.FromVisual(w)?.CompositionTarget is not { } target)
+            {
+                native.Clear();
+                break;
+            }
+            var p = target.TransformToDevice.Transform(new Point(left, top));
+            native.Add((hwnd, (int)Math.Round(p.X), (int)Math.Round(p.Y)));
+        }
+        if (native.Count == moves.Count && native.Count > 0)
+        {
+            var batch = BeginDeferWindowPos(native.Count);
+            foreach (var (hwnd, x, y) in native)
+            {
+                if (batch == IntPtr.Zero) break;
+                batch = DeferWindowPos(batch, hwnd, IntPtr.Zero, x, y, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpNoOwnerZOrder);
+            }
+            if (batch != IntPtr.Zero && EndDeferWindowPos(batch)) return;
+        }
+        // A window without a handle yet, or Windows refused the batch: one at a time, as before.
+        foreach (var (w, left, top) in moves)
+        {
+            w.Left = left;
+            w.Top = top;
+        }
+    }
+
+    private const uint SwpNoSize = 0x0001, SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010, SwpNoOwnerZOrder = 0x0200;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr BeginDeferWindowPos(int count);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr DeferWindowPos(IntPtr batch, IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EndDeferWindowPos(IntPtr batch);
 
     private void EndDrag(FrameworkElement handle)
     {

@@ -84,6 +84,21 @@ public class VisModesTests
         Assert.Equal(76, s.Peaks.Length);
     }
 
+    [Fact]
+    public void SmootherIsSilentOnlyOnceBarsAndPeaksHaveFallen()
+    {
+        // The display stops redrawing on silence: it must not stop while a bar or a peak cap is still falling.
+        var s = new SpectrumSmoother();
+        Assert.True(s.IsSilent); // nothing pushed yet
+        s.Push([1f, 0f], Falloff.Fast, Falloff.Fast);
+        Assert.False(s.IsSilent);
+        int frames = 0;
+        while (!s.IsSilent && frames < 1000) { s.Push([0f, 0f], Falloff.Fast, Falloff.Fast); frames++; }
+        Assert.True(s.IsSilent);
+        // The peak falls slower than the bar, so silence comes only after the peak is down: 1 / 0.03 ≈ 34 frames.
+        Assert.InRange(frames, (int)(1f / SpectrumSmoother.PeakStep(Falloff.Fast)), 40);
+    }
+
     [Theory]
     [InlineData(1f, 16, 0)]
     [InlineData(-1f, 16, 15)]

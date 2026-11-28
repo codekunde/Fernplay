@@ -128,16 +128,19 @@ public sealed class PlayerController : IDisposable
     }
 
     /// <summary>The queued track took over by itself (gapless or at the start of the crossfade).</summary>
-    private void OnTrackChanged(string path)
+    private async void OnTrackChanged(string path)
     {
         if (!string.Equals(Engine.CurrentPath, path, StringComparison.OrdinalIgnoreCase)) return; // a later load won
         _nearEndSeen = false;
-        int i = _queued is { } q && q.Index < Playlist.Tracks.Count && Playlist.Tracks[q.Index].Path == path ? q.Index : IndexOf(path);
+        var queued = _queued;
         _queued = null;
         _reconnects.Clear();
         Interlocked.Exchange(ref _playStartedAt, Environment.TickCount64); // a song start, for the stray-pause guard
         DiagnosticLog.Write($"next track by itself: {System.IO.Path.GetFileName(path)}");
-        var track = Track.FromFile(path);
+        // Tags are read off the UI thread: a slow or sleeping disk must not stall the window at a track change.
+        var track = await Task.Run(() => Track.FromFile(path)); // never throws
+        if (!string.Equals(Engine.CurrentPath, path, StringComparison.OrdinalIgnoreCase)) return; // another track took over meanwhile
+        int i = queued is { } q && q.Index < Playlist.Tracks.Count && Playlist.Tracks[q.Index].Path == path ? q.Index : IndexOf(path);
         if (i >= 0)
         {
             Playlist.MoveTo(i);
@@ -342,8 +345,10 @@ public sealed class PlayerController : IDisposable
                 continue;
             }
             if (request != _request) return;
+            // Tags off the UI thread, as at a track change (never throws).
+            var track = entry.IsStream ? entry : await Task.Run(() => Track.FromFile(entry.Path));
+            if (request != _request) return;
             Playlist.MoveTo(i);
-            var track = entry.IsStream ? entry : Track.FromFile(entry.Path);
             // A station without a playlist name takes the name it sends (icy-name); it is then remembered.
             if (entry is { IsStream: true, Title: null } && Engine.StationName is { } name) track = Track.Stream(entry.Path, name);
             if (track != entry) Playlist.Update(i, track);
@@ -394,7 +399,8 @@ public sealed class PlayerController : IDisposable
         _request++; // a station still connecting gives up
         if (NowPlaying is { IsStream: true })
         {
-            Engine.Unload();
+            // The connection closes; the sound device stays open, so Play starts sooner (only the station reconnects).
+            Engine.Disconnect();
             if (StreamTitle is not null) { StreamTitle = null; NowPlayingChanged?.Invoke(this, EventArgs.Empty); }
             if (Status is { } s && (s.StartsWith("Connecting", StringComparison.Ordinal) || s.StartsWith("Reconnecting", StringComparison.Ordinal))) SetStatus(null);
         }

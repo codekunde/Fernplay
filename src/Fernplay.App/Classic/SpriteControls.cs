@@ -310,17 +310,26 @@ public sealed class SpriteSpectrum : FrameworkElement, IVisDisplay
         _s = settings;
         var mode = VisCycle.Shown(settings.Mode, false);
         if (mode != _mode) { _smooth.Clear(); _live = false; _mode = mode; }
+        _quietDrawn = false;
         InvalidateVisual();
     }
+
+    // The last frame drawn was empty (bars all down, or no live wave): further empty frames are skipped.
+    private bool _quietDrawn;
 
     public void PushLevels(float[] levels)
     {
         _smooth.Push(levels, _s.BarFalloff, _s.PeakFalloff);
+        bool silent = _smooth.IsSilent;
+        if (silent && _quietDrawn) return;
+        _quietDrawn = silent;
         InvalidateVisual();
     }
 
     public void PushWave(float[] left, float[] right, bool live)
     {
+        if (!live && _quietDrawn) return;
+        _quietDrawn = !live;
         _live = live;
         if (live)
         {

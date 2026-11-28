@@ -76,21 +76,24 @@ public sealed class SpectrumTap(ISampleProvider source, PcmRing? pcm = null) : I
         return n;
     }
 
-    /// <summary>Levels 0..1 for <paramref name="bands"/> log-spaced bands from 40 Hz to 16 kHz.</summary>
-    public float[] GetLevels(int bands) => Analyse(Snapshot(), WaveFormat.SampleRate, bands);
+    // Work buffers for GetLevels, kept between frames (~30 a second). GetLevels runs on one thread (the window's).
+    private readonly float[] _snapshot = new float[Size];
+    private readonly Complex[] _fft = new Complex[Size];
 
-    private float[] Snapshot()
+    /// <summary>Levels 0..1 for <paramref name="bands"/> log-spaced bands from 40 Hz to 16 kHz. Call on one thread.</summary>
+    public float[] GetLevels(int bands)
     {
-        var data = new float[Size];
         lock (_gate)
-            for (int i = 0; i < Size; i++) data[i] = _ring[(_pos + i) % Size];
-        return data;
+            for (int i = 0; i < Size; i++) _snapshot[i] = _ring[(_pos + i) % Size];
+        return Analyse(_snapshot, WaveFormat.SampleRate, bands, _fft);
     }
 
-    internal static float[] Analyse(float[] samples, int sampleRate, int bands)
+    internal static float[] Analyse(float[] samples, int sampleRate, int bands) =>
+        Analyse(samples, sampleRate, bands, new Complex[samples.Length]);
+
+    private static float[] Analyse(float[] samples, int sampleRate, int bands, Complex[] fft)
     {
         int m = (int)Math.Log2(samples.Length);
-        var fft = new Complex[samples.Length];
         for (int i = 0; i < samples.Length; i++)
         {
             fft[i].X = (float)(samples[i] * FastFourierTransform.HannWindow(i, samples.Length));

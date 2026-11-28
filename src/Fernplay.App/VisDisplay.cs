@@ -201,18 +201,28 @@ public sealed class SpectrumDisplay : FrameworkElement, IVisDisplay
             ClearGlow();
             _mode = mode;
         }
+        _quietDrawn = false;
         InvalidateVisual();
     }
 
     public void PushLevels(float[] levels)
     {
         _smooth.Push(levels, _s.BarFalloff, _s.PeakFalloff);
+        // Silence already drawn (stopped, paused, a quiet passage): nothing new to show this frame.
+        bool silent = _smooth.IsSilent;
+        if (silent && _quietDrawn) return;
+        _quietDrawn = silent;
         InvalidateVisual();
     }
+
+    // The last frame drawn was empty (bars all down, or no live wave): further empty frames are skipped.
+    private bool _quietDrawn;
 
     public void PushWave(float[] left, float[] right, bool live)
     {
         if (_mode == VisMode.Vectorscope) { PushVector(left, right, live); return; }
+        if (!live && _quietDrawn) return;
+        _quietDrawn = !live;
         _live = live;
         if (live)
         {

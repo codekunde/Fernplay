@@ -148,6 +148,41 @@ public sealed class PlayerEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Disconnect_lets_go_of_the_track_but_keeps_the_output_for_the_next_load()
+    {
+        // Stop on a station: the connection goes, the sound device stays open, so Play only has to reconnect.
+        int ended = 0;
+        _engine.TrackEnded += (_, _) => ended++;
+        await _engine.LoadAsync(_audio.Tone("a.wav", 2.0));
+        _engine.Play();
+        Output.Pump(0.2);
+        _engine.Disconnect();
+        Assert.False(_engine.IsLoaded);
+        Assert.Equal(PlayState.Stopped, _engine.State);
+        Assert.Single(_outputs);
+        Assert.False(Output.Disposed);
+        Assert.False(Output.Playing);
+        Assert.Equal(0, ended); // a stop, not an end
+
+        await _engine.LoadAsync(_audio.Tone("b.wav", 1.0));
+        Assert.Single(_outputs); // no new device opened
+        _engine.Play();
+        Output.Pump(0.2);
+        Assert.Equal(0.2, _engine.Position.TotalSeconds, 1);
+    }
+
+    [Fact]
+    public async Task Spectrum_is_zero_when_not_playing_without_a_new_array_each_frame()
+    {
+        await _engine.LoadAsync(_audio.Tone("a.wav", 1.0));
+        var a = _engine.GetSpectrum(19);
+        var b = _engine.GetSpectrum(19);
+        Assert.All(a, v => Assert.Equal(0f, v));
+        Assert.Same(a, b); // the display timer asks ~30 times a second while stopped
+        Assert.Equal(76, _engine.GetSpectrum(76).Length);
+    }
+
+    [Fact]
     public async Task After_a_device_error_the_next_load_opens_a_new_output()
     {
         await _engine.LoadAsync(_audio.Tone("a.wav", 1.0));
