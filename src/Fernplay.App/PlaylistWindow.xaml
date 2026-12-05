@@ -146,6 +146,9 @@
                             Visibility="Collapsed" IsHitTestVisible="False" />
                 </Grid>
             </Border>
+            <!-- Space under the list when its bottom is lined up with another panel's (less than a row). Not rounded
+                 to whole pixels, so the panel's height can be set to the exact screen pixel (AlignBottomTo). -->
+            <Border x:Name="Spare" Height="0" UseLayoutRounding="False" />
 
             <Grid Margin="6,4,6,1" Height="10">
                 <StackPanel Orientation="Horizontal">

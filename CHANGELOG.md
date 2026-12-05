@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.1 (2026-12-06)
+
+- Snappier player: clicks, the volume slider and dragging the player are no longer queued behind the display's frames, and the display stops drawing while the player is in the tray or minimised, or nothing moves in it. Dragging the player moves it and its docked panels together in one step.
+- Play after Stop on a radio station starts faster: Stop keeps the sound device open, so Play only reconnects the station.
+- The media library is saved in the background and tags are read off the player's thread when the song changes, so large libraries no longer make the player stutter. Quitting still waits for the save.
+- Fixed: at 125 % display scale (seen on Windows 11), the playlist's bottom edge could end a few pixels off the equalizer's after dragging it level. Fernplay now measures both windows on screen after the snap and corrects the playlist until the edges match, also after a move to a screen with another scale.
+
 ## 0.11.0 (2026-11-21)
 
 - Settings has three tabs named for what is on them: GENERAL (on top, snap, remember the playlist, Explorer, phone remote), SOUND (output device, crossfade, volume levelling) and LOOK (skin and size, the display area's choices, visualizer preset time). ADVANCED is gone; its settings moved to SOUND, LOOK and GENERAL.

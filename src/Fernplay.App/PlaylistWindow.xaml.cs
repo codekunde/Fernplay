@@ -58,7 +58,11 @@ public partial class PlaylistWindow : SkinWindow
         // Classic skin: title bar state, sharp pixels, running time, mini clock, scroll knob.
         Activated += (_, _) => ClassicActivation(true);
         Deactivated += (_, _) => ClassicActivation(false);
-        DpiChanged += (_, _) => ApplyClassicScale();
+        DpiChanged += (_, _) =>
+        {
+            ApplyClassicScale();
+            Dispatcher.BeginInvoke(RealignBottom, System.Windows.Threading.DispatcherPriority.ContextIdle);
+        };
         List.SelectionChanged += (_, _) => UpdateRunningTime();
         List.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => SyncScroll()));
         _miniClock.Tick += (_, _) => UpdateMiniClock();
@@ -279,7 +283,7 @@ public partial class PlaylistWindow : SkinWindow
     private double _listTotal = PlaylistHeight.Default;
     private bool _rowsMeasured;
     // While dragging: list heights that line the panel's bottom up with another panel's bottom, and those bottoms (DIP).
-    private List<(double Height, double BottomDip)> _edges = [];
+    private List<(double Height, double BottomDip, SkinWindow Panel)> _edges = [];
 
     /// <summary>
     /// Height of the list area in skin pixels (remembered in the settings): whole rows for the list, plus any spare
@@ -299,8 +303,7 @@ public partial class PlaylistWindow : SkinWindow
     {
         var (list, spare) = PlaylistHeight.Split(_listTotal, RowHeight(), ListInset);
         ListBorder.Height = list;
-        var m = ListBorder.Margin;
-        if (Math.Abs(m.Bottom - spare) > 0.001) ListBorder.Margin = new Thickness(m.Left, m.Top, m.Right, spare);
+        if (Math.Abs(Spare.Height - spare) > 0.0001) Spare.Height = spare;
     }
 
     /// <summary>At start-up no row exists to measure: split the saved height again once the first rows are there.</summary>
@@ -336,8 +339,8 @@ public partial class PlaylistWindow : SkinWindow
         _dragStartWidth = FernplayView.Width;
         double bottom = Top + ActualHeight;
         _edges = !SnapEnabled ? [] : OtherVisiblePanels()
-            .Select(p => p.Top + p.ActualHeight)
-            .Select(b => (_dragStartHeight + (b - bottom) / SkinWindow.Scale, b))
+            .Select(p => (Bottom: p.Top + p.ActualHeight, Panel: p))
+            .Select(x => (_dragStartHeight + (x.Bottom - bottom) / SkinWindow.Scale, x.Bottom, x.Panel))
             .ToList();
     }
 
@@ -348,14 +351,72 @@ public partial class PlaylistWindow : SkinWindow
         if (Math.Abs(snapped - _listTotal) > 0.001) ListHeight = snapped;
     }
 
-    /// <summary>After a snap to another panel's bottom, take up the rounding to whole screen pixels so the edges line up exactly.</summary>
+    /// <summary>After a snap to another panel's bottom, take up the rounding so the edges line up on the screen.</summary>
     private void AlignToSnappedEdge()
     {
-        if (_edges.FirstOrDefault(x => Math.Abs(x.Height - _listTotal) < 0.001) is not { BottomDip: > 0 } edge) return;
-        UpdateLayout();
-        double diff = edge.BottomDip - (Top + ActualHeight);
-        if (Math.Abs(diff) > 0.01) ListHeight = _listTotal + diff / SkinWindow.Scale;
+        if (_edges.FirstOrDefault(x => Math.Abs(x.Height - _listTotal) < 0.001) is not { Panel: not null } edge) return;
+        AlignBottomTo(edge.Panel, "drag");
     }
+
+    /// <summary>
+    /// Makes this panel's bottom end on the same screen pixel as <paramref name="other"/>'s, measured on the windows
+    /// themselves. At a display scale like 125 % each part of the scaled panel is rounded to whole pixels on its own,
+    /// so a height worked out in device-independent units ended a few pixels off (owner's work PC, Windows 11, 2026-12-06).
+    /// The difference goes into the unrounded space under the list, then is measured again.
+    /// </summary>
+    private void AlignBottomTo(SkinWindow other, string why)
+    {
+        double dpi = VisualTreeHelper.GetDpi(this).DpiScaleY;
+        for (int step = 0; step < 4; step++)
+        {
+            UpdateLayout();
+            int target = VisibleBottom(other), mine = VisibleBottom(this);
+            DiagnosticLog.Write($"playlist align ({why}) step {step}: scale {dpi * 100:0}%, {other.GetType().Name} bottom {target} px " +
+                $"(top {other.Top:0.##} + {other.ActualHeight:0.##}), playlist bottom {mine} px (top {Top:0.##} + {ActualHeight:0.##}), " +
+                $"list {_listTotal:0.###} = {ListBorder.Height:0.###} + spare {Spare.Height:0.###}");
+            if (target == int.MinValue || mine == int.MinValue || target == mine) return;
+            ListHeight = _listTotal + (target - mine) / dpi / SkinWindow.Scale;
+        }
+        UpdateLayout();
+        DiagnosticLog.Write($"playlist align ({why}): still {VisibleBottom(other) - VisibleBottom(this)} px apart after 4 steps");
+    }
+
+    /// <summary>Bottom of the window as drawn on the screen, in screen pixels (int.MinValue before it has a window).</summary>
+    private static int VisibleBottom(Window w)
+    {
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(w).Handle;
+        if (hwnd == IntPtr.Zero) return int.MinValue;
+        // DWM's frame bounds are what is drawn; GetWindowRect can include an invisible border on some windows.
+        if (DwmGetWindowAttribute(hwnd, DwmwaExtendedFrameBounds, out var r, System.Runtime.InteropServices.Marshal.SizeOf<NativeRect>()) == 0) return r.Bottom;
+        return GetWindowRect(hwnd, out r) ? r.Bottom : int.MinValue;
+    }
+
+    /// <summary>
+    /// After a display scale change the parts round differently: a panel whose bottom was lined up with a panel
+    /// beside it (within a few pixels now) is lined up again.
+    /// </summary>
+    private void RealignBottom()
+    {
+        if (_classic is not null || !IsVisible || WindowState != WindowState.Normal) return;
+        int mine = VisibleBottom(this);
+        foreach (var p in OtherVisiblePanels())
+        {
+            bool beside = Math.Abs(p.Left + p.ActualWidth - Left) < 2 || Math.Abs(Left + ActualWidth - p.Left) < 2;
+            if (beside && Math.Abs(VisibleBottom(p) - mine) is > 0 and <= 6) { AlignBottomTo(p, "display scale"); return; }
+        }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
+
+    private const int DwmwaExtendedFrameBounds = 9;
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out NativeRect value, int size);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
 
     private void CornerGrip_DragDelta(object sender, DragDeltaEventArgs e)
     {
